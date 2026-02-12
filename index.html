@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ULTRA Clash Tower Battle</title>
+    <style>
+        body { margin:0; overflow:hidden; background:linear-gradient(#70c5ce,#4caf50);}
+        #game { position:relative; width:100vw; height:100vh;}
+        .base { position:absolute; width:120px; height:120px; background-size:cover; border-radius:10px; }
+        #playerBase { left:50px; bottom:100px; background-image:url('https://i.ibb.co/Tb7KXvZ/player-base.png'); }
+        #enemyBase { right:50px; bottom:100px; background-image:url('https://i.ibb.co/4Jf4k7y/enemy-base.png'); }
+        .tower { position:absolute; width:40px; height:40px; background-size:cover; }
+        .troop { position:absolute; width:40px; height:40px; background-size:cover; transition: transform 0.1s;}
+        .healthbar { position:absolute; height:6px; background:linear-gradient(to right, green, red); border:1px solid black; border-radius:3px;}
+        #ui { position:absolute; top:10px; left:10px; color:white; font-size:16px; background:rgba(0,0,0,0.4); padding:10px; border-radius:5px;}
+        button { margin-top:5px; padding:6px;}
+    </style>
+</head>
+<body>
+<div id="game">
+    <div id="ui">
+        <div>
+            Difficulty:
+            <button onclick="setDifficulty('easy')">Easy</button>
+            <button onclick="setDifficulty('moderate')">Moderate</button>
+            <button onclick="setDifficulty('impossible')">Impossible</button>
+            <button onclick="setDifficulty('crazy')">Crazy</button>
+        </div>
+        ❤️ Player Base: <span id="playerBaseHealth">300</span><br>
+        ❤️ Enemy Base: <span id="enemyBaseHealth">300</span><br>
+        💰 Gold: <span id="gold">150</span><br>
+        ⚔️ Keyboard: 1=Soldier, 2=Giant, 3=Bomb
+        <br>
+        <button onclick="spawnTroop('player','soldier')">Spawn Soldier (20G)</button><br>
+        <button onclick="spawnTroop('player','giant')">Spawn Giant (50G)</button><br>
+        <button onclick="spawnTroop('player','bomb')">Spawn Bomb (40G)</button>
+    </div>
+    <div class="base" id="playerBase"></div>
+    <div class="base" id="enemyBase"></div>
+</div>
+
+<audio id="shootSound" src="https://www.soundjay.com/mechanical/sounds/shotgun-01.mp3"></audio>
+<audio id="hitSound" src="https://www.soundjay.com/mechanical/sounds/mechanical-bang-01.mp3"></audio>
+<audio id="baseSound" src="https://www.soundjay.com/explosion/sounds/explosion-01.mp3"></audio>
+
+<script>
+const game=document.getElementById("game");
+const playerBaseText=document.getElementById("playerBaseHealth");
+const enemyBaseText=document.getElementById("enemyBaseHealth");
+const goldText=document.getElementById("gold");
+const shootSound=document.getElementById("shootSound");
+const hitSound=document.getElementById("hitSound");
+const baseSound=document.getElementById("baseSound");
+
+let playerBaseHealth=300;
+let enemyBaseHealth=300;
+let gold=150;
+let troops=[];
+
+let difficulty='moderate';
+let enemySpawnInterval=5000;
+let enemyDamageMultiplier=1;
+
+function setDifficulty(level){
+    difficulty=level;
+    if(level==='easy'){ enemySpawnInterval=8000; enemyDamageMultiplier=0.5; alert("Easy Mode Activated"); }
+    if(level==='moderate'){ enemySpawnInterval=5000; enemyDamageMultiplier=1; alert("Moderate Mode Activated"); }
+    if(level==='impossible'){ enemySpawnInterval=3000; enemyDamageMultiplier=1.5; alert("Impossible Mode Activated"); }
+    if(level==='crazy'){ enemySpawnInterval=1000; enemyDamageMultiplier=2; alert("Crazy Mode Activated"); }
+}
+
+// Troop spawn
+function spawnTroop(side,type){
+    let cost=0,speed=2,hp=50,damage=10,img='';
+    if(type==='soldier'){ cost=20; speed=2; hp=50; damage=10; img=side==='player'?'https://i.ibb.co/k0kCz6x/player-soldier.png':'https://i.ibb.co/TMTHqkM/enemy-soldier.png'; }
+    if(type==='giant'){ cost=50; speed=1.5; hp=120; damage=25; img=side==='player'?'https://i.ibb.co/0V4yFvP/player-giant.png':'https://i.ibb.co/zHpT7KX/enemy-giant.png'; }
+    if(type==='bomb'){ cost=40; speed=2.5; hp=40; damage=30; img=side==='player'?'https://i.ibb.co/M5GdTZh/player-bomb.png':'https://i.ibb.co/VmKzF7d/enemy-bomb.png'; }
+
+    if(side==='player' && gold<cost){ alert("Not enough gold!"); return;}
+    if(side==='player'){ gold-=cost; goldText.innerText=gold; }
+
+    const troopDiv=document.createElement("div");
+    troopDiv.className="troop";
+    troopDiv.style.backgroundImage="url('"+img+"')";
+    game.appendChild(troopDiv);
+
+    const bar=document.createElement("div");
+    bar.className="healthbar";
+    game.appendChild(bar);
+
+    let x=side==='player'?100:window.innerWidth-130;
+    let y=window.innerHeight-120;
+
+    shootSound.play();
+
+    const troopObj={element:troopDiv, bar:bar, x:x, y:y, hp:hp, maxHp:hp, damage:damage, speed:speed*(side==='player'?1:-1), side:side, type:type};
+    troops.push(troopObj);
+
+    const move=setInterval(()=>{
+        if(troopObj.hp<=0){ explode(troopObj.x,troopObj.y); troopObj.element.remove(); troopObj.bar.remove(); clearInterval(move); troops = troops.filter(t=>t!==troopObj); return;}
+        troopObj.x+=troopObj.speed;
+        troopObj.element.style.left=troopObj.x+"px";
+        troopObj.element.style.top=troopObj.y+"px";
+        troopObj.bar.style.left=troopObj.x+"px";
+        troopObj.bar.style.top=(troopObj.y-8)+"px";
+        troopObj.bar.style.width=(troopObj.hp/troopObj.maxHp)*40+"px";
+
+        // Troop vs Troop
+        troops.forEach(other=>{
+            if(other.side!==troopObj.side && other.hp>0){
+                if(Math.abs(troopObj.x-other.x)<35 && Math.abs(troopObj.y-other.y)<35){
+                    troopObj.hp-=other.damage*0.2;
+                    other.hp-=troopObj.damage*0.2;
+                    hitSound.play();
+                }
+            }
+        });
+
+        // Base attack
+        if(troopObj.side==='player' && troopObj.x>window.innerWidth-200){
+            enemyBaseHealth-=troopObj.damage;
+            enemyBaseText.innerText=Math.max(0,enemyBaseHealth);
+            explode(troopObj.x,troopObj.y);
+            troopObj.element.remove(); troopObj.bar.remove(); clearInterval(move);
+            baseSound.play();
+            if(enemyBaseHealth<=0){ alert("🏆 You Win!"); location.reload();}
+        }
+        if(troopObj.side==='enemy' && troopObj.x<200){
+            playerBaseHealth-=troopObj.damage*enemyDamageMultiplier;
+            playerBaseText.innerText=Math.max(0,playerBaseHealth);
+            explode(troopObj.x,troopObj.y);
+            troopObj.element.remove(); troopObj.bar.remove(); clearInterval(move);
+            baseSound.play();
+            if(playerBaseHealth<=0){ alert("💀 Enemy Wins!"); location.reload();}
+        }
+    },20);
+}
+
+// Tower Shoot Function
+function towerShoot(){
+    const playerTowerX=150;
+    const enemyTowerX=window.innerWidth-170;
+    const towerY=window.innerHeight-160;
+
+    // Player tower shoots enemy troops
+    troops.forEach(t=>{
+        if(t.side==='enemy' && t.hp>0 && t.x>playerTowerX && t.x<playerTowerX+200){
+            t.hp-=5; // tower damage
+            hitSound.play();
+            createBullet(playerTowerX+20,towerY+20,t.x+20,t.y+20);
+        }
+    });
+
+    // Enemy tower shoots player troops
+    troops.forEach(t=>{
+        if(t.side==='player' && t.hp>0 && t.x<enemyTowerX && t.x>enemyTowerX-200){
+            t.hp-=5*enemyDamageMultiplier;
+            hitSound.play();
+            createBullet(enemyTowerX+20,towerY+20,t.x+20,t.y+20);
+        }
+    });
+}
+
+// Bullet Animation
+function createBullet(x1,y1,x2,y2){
+    const b=document.createElement('div');
+    b.style.position='absolute';
+    b.style.width='6px'; b.style.height='6px';
+    b.style.background='yellow'; b.style.borderRadius='50%';
+    b.style.left=x1+'px'; b.style.top=y1+'px';
+    game.appendChild(b);
+    let steps=20;
+    let i=0;
+    const anim=setInterval(()=>{
+        b.style.left=x1 + (x2-x1)*(i/steps)+'px';
+        b.style.top=y1 + (y2-y1)*(i/steps)+'px';
+        i++;
+        if(i>steps){ clearInterval(anim); b.remove();}
+    },20);
+}
+
+// Enemy auto spawn
+setInterval(()=>{
+    const types=['soldier','giant','bomb'];
+    const type=types[Math.floor(Math.random()*3)];
+    spawnTroop('enemy',type);
+},enemySpawnInterval);
+
+// Gold income
+setInterval(()=>{ gold+=5; goldText.innerText=gold; },200);
+
+// Tower shooting interval
+setInterval(()=>{ towerShoot(); },500);
+
+// Keyboard
+document.addEventListener('keydown',e=>{
+    if(e.key==='1') spawnTroop('player','soldier');
+    if(e.key==='2') spawnTroop('player','giant');
+    if(e.key==='3') spawnTroop('player','bomb');
+});
+
+// Explosion
+function explode(x,y){
+    const explosion=document.createElement('div');
+    explosion.style.position='absolute';
+    explosion.style.left=x+'px';
+    explosion.style.top=y+'px';
+    explosion.style.width='50px';
+    explosion.style.height='50px';
+    explosion.style.background='url("https://i.ibb.co/KsQQRz1/explosion.png") no-repeat center/contain';
+    explosion.style.pointerEvents='none';
+    game.appendChild(explosion);
+    setTimeout(()=>explosion.remove(),500);
+}
+</script>
+</body>
+</html>
